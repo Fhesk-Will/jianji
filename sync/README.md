@@ -88,11 +88,13 @@ pageSize ≤ 200，type 仅 EXPENSE/INCOME。
 
 已在 Linux 服务器（Docker + docker compose 插件）实测通过，适用于迁移到新服务器。
 
+正式发布已由仓库根 `.github/workflows/release.yml` 接管：推送 `v*` tag 后自动测试、构建 APK、创建 Release，并把 `sync/` 同步到 `/srv/jianji-sync` 重建 app 容器。下面的手工步骤用于首次准备或迁移。
+
 ### 1. 准备代码与密钥
 
 ```bash
-# 把 sync/ 目录放到服务器任意位置，例如 /opt/jianji-sync
-cd /opt/jianji-sync
+# 把 sync/ 目录放到服务器任意位置，例如 /srv/jianji-sync
+cd /srv/jianji-sync
 cp .env.example .env   # 没有 .env.example 时直接新建 .env
 ```
 
@@ -165,18 +167,18 @@ location /jianji/ {
 
 ### 4. 部署后验证
 
-把仓库的 `dev/tests/sync/` 也传到服务器（如 `/opt/jianji-sync-tests`），然后复用 app 镜像跑，不依赖宿主机 Python：
+纯单测已入库到 `sync/tests/`（CI 自动执行）；下面的服务器验证针对需要真实 PG 的 e2e 与冒烟，把本地 `dev/tests/sync/` 传到服务器（如 `/srv/jianji-sync-tests`）：
 
 ```bash
-cd /opt/jianji-sync
+cd /srv/jianji-sync
 set -a && . ./.env && set +a
 img=$(docker compose images -q app)
 
 # 服务端单元测试
-docker run --rm -v /opt/jianji-sync-tests:/t:ro -w /t "$img" python -m pytest /t -q
+docker run --rm -v /srv/jianji-sync-tests:/t:ro -w /t "$img" python -m pytest /t -q
 
 # 集成冒烟：M1 推送链路 + M2 只读查询 + M3 MCP 挂载 + M4 设备配对（见 smoke_http.py 头注）
-docker run --rm --network host -v /opt/jianji-sync-tests:/t:ro -w /t \
+docker run --rm --network host -v /srv/jianji-sync-tests:/t:ro -w /t \
   -e DATABASE_URL="postgres://jianji:$POSTGRES_PASSWORD@127.0.0.1:5432/jianji" \
   -e SYNC_KEY="$SYNC_KEY" -e READ_KEY="$READ_KEY" \
   "$img" python smoke_http.py
@@ -207,7 +209,7 @@ curl -fsS http://127.0.0.1:8100/healthz
 项目名与数据卷名默认为 `jianji-sync` / `jianji-sync-pgdata`，不随部署目录变化；可用 `COMPOSE_PROJECT_NAME` 覆盖，卷名会同步带上该项目名前缀。**从旧版 compose（无 `name:`）升级时，实际卷名带旧项目前缀（如 `jianji-sync_jianji-sync-pgdata`），需先停机把数据拷到新卷，否则会挂上空库：**
 
 ```bash
-cd /opt/jianji-sync
+cd /srv/jianji-sync
 docker rm -f jianji-sync-app jianji-sync-db   # 旧版容器名；新版为 jianji-sync-app-1 / jianji-sync-db-1
 old=$(docker volume ls -q | grep '_jianji-sync-pgdata$')
 echo "$old"   # 必须先确认只匹配到一个旧卷，否则手动指定

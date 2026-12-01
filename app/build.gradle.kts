@@ -8,37 +8,38 @@ plugins {
     alias(libs.plugins.ksp)
 }
 
-// ---- 发布版本号：由 dev/scripts/release.ps1 通过 -P 传入；gradle.properties 仅作兜底 ----
-//   正式出包：-PjianjiVersionName=2026.11.11.1 -PjianjiVersionCode=2026111101
-//   直接跑 gradlew（IDE / 临时验证）：回退到 gradle.properties 的 releaseVersionDate / releaseVersionSeq
+// ---- 发布版本号：由 CI 或 dev/scripts/release.ps1 通过 -P 传入；gradle.properties 仅作兜底 ----
+//   正式出包：-PjianjiVersionName=2026.12.1 -PjianjiVersionCode=1
+//   直接跑 gradlew（IDE / 临时验证）：回退到 gradle.properties 的 releaseVersionName / releaseVersionCode
 val overrideVersionName = providers.gradleProperty("jianjiVersionName").orNull
 val overrideVersionCode = providers.gradleProperty("jianjiVersionCode").orNull?.toIntOrNull()
+// CalVer：YYYY.M.D，月/日禁止前导零
+val calVer = Regex("""\d{4}\.(?:[1-9]|1[0-2])\.(?:[1-9]|[12]\d|3[01])""")
 val (derivedVersionName, derivedVersionCode) = run {
     if (overrideVersionName != null && overrideVersionCode != null) {
-        if (!Regex("""\d{4}\.\d{2}\.\d{2}\.\d{1,2}""").matches(overrideVersionName)) {
-            throw GradleException("jianjiVersionName=\"$overrideVersionName\" 非法：应为 YYYY.MM.DD.序号")
+        if (!calVer.matches(overrideVersionName)) {
+            throw GradleException("jianjiVersionName=\"$overrideVersionName\" 非法：应为 YYYY.M.D（无前导零）")
         }
         if (overrideVersionCode <= 0) {
             throw GradleException("jianjiVersionCode=$overrideVersionCode 非法：应为正整数")
         }
         overrideVersionName to overrideVersionCode
     } else {
-        val releaseVersionDate: String = providers.gradleProperty("releaseVersionDate").orNull
+        val releaseVersionName: String = providers.gradleProperty("releaseVersionName").orNull
             ?: throw GradleException(
-                "未传入 -PjianjiVersionName/-PjianjiVersionCode，且 gradle.properties 缺少 releaseVersionDate 兜底值",
+                "未传入 -PjianjiVersionName/-PjianjiVersionCode，且 gradle.properties 缺少 releaseVersionName 兜底值",
             )
-        if (!Regex("""\d{4}\.\d{2}\.\d{2}""").matches(releaseVersionDate)) {
+        if (!calVer.matches(releaseVersionName)) {
             throw GradleException(
-                "releaseVersionDate=\"$releaseVersionDate\" 非法：必须为 YYYY.MM.DD（月/日补零，如 2026.11.05）",
+                "releaseVersionName=\"$releaseVersionName\" 非法：必须为 YYYY.M.D（无前导零，如 2026.12.1）",
             )
         }
-        val releaseVersionSeq: Int = providers.gradleProperty("releaseVersionSeq").orNull?.toIntOrNull()
-            ?: throw GradleException("releaseVersionSeq 缺失或不是整数：请设置 1..99")
-        if (releaseVersionSeq !in 1..99) {
-            throw GradleException("releaseVersionSeq=$releaseVersionSeq 非法：必须为 1..99")
+        val releaseVersionCode: Int = providers.gradleProperty("releaseVersionCode").orNull?.toIntOrNull()
+            ?: throw GradleException("releaseVersionCode 缺失或不是整数：请设置正整数")
+        if (releaseVersionCode <= 0) {
+            throw GradleException("releaseVersionCode=$releaseVersionCode 非法：应为正整数")
         }
-        "$releaseVersionDate.$releaseVersionSeq" to
-            (releaseVersionDate.replace(".", "").toInt() * 100 + releaseVersionSeq)
+        releaseVersionName to releaseVersionCode
     }
 }
 

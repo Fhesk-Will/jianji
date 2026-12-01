@@ -62,8 +62,11 @@ class UpdateManager(
         private const val APK_MIME = "application/vnd.android.package-archive"
         private const val SUMS_NAME = "SHA256SUMS.txt"
 
-        /** 与 app/build.gradle.kts 同一套派生规则：versionName = 日期.序号 */
-        private val VERSION_NAME = Regex("""^(\d{4})\.(\d{2})\.(\d{2})\.(\d{1,2})$""")
+        /** 新版 Release 的 APK 文件名带 versionCode（jianji-v2026.12.1-1.apk）。 */
+        private val APK_VERSION_CODE = Regex("""-(\d+)\.apk$""")
+
+        /** 旧版 Release 的版本名格式 YYYY.MM.DD.序号，仅用于兼容历史包。 */
+        private val LEGACY_VERSION_NAME = Regex("""^(\d{4})\.(\d{2})\.(\d{2})\.(\d{1,2})$""")
         private val SUMS_LINE = Regex("""^([0-9a-fA-F]{64})\s+\*?(.+)$""")
 
         private val json = Json { ignoreUnknownKeys = true }
@@ -136,13 +139,13 @@ class UpdateManager(
 
         val tag = root["tag_name"]?.jsonPrimitive?.contentOrNull ?: return null
         val versionName = tag.removePrefix("v")
-        val versionCode = versionCodeOf(versionName) ?: return null
 
         val assets = root["assets"]?.jsonArray ?: JsonArray(emptyList())
         val apk = assets.asJsonObjects()
             .firstOrNull { it["name"]?.jsonPrimitive?.contentOrNull?.endsWith(".apk") == true }
             ?: return null
         val apkName = apk["name"]?.jsonPrimitive?.contentOrNull ?: return null
+        val versionCode = versionCodeOf(apkName, versionName) ?: return null
         val apkUrl = apk["browser_download_url"]?.jsonPrimitive?.contentOrNull ?: return null
         val apkSize = apk["size"]?.jsonPrimitive?.contentOrNull?.toLongOrNull() ?: 0L
         val sumsUrl = assets.asJsonObjects()
@@ -162,8 +165,9 @@ class UpdateManager(
     private fun JsonArray.asJsonObjects(): List<JsonObject> =
         mapNotNull { runCatching { it.jsonObject }.getOrNull() }
 
-    private fun versionCodeOf(versionName: String): Int? {
-        val match = VERSION_NAME.matchEntire(versionName) ?: return null
+    private fun versionCodeOf(apkName: String, versionName: String): Int? {
+        APK_VERSION_CODE.find(apkName)?.groupValues?.get(1)?.toIntOrNull()?.let { return it }
+        val match = LEGACY_VERSION_NAME.matchEntire(versionName) ?: return null
         val (year, month, day, seq) = match.destructured
         val date = "$year$month$day".toIntOrNull() ?: return null
         val sequence = seq.toIntOrNull() ?: return null

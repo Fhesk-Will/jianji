@@ -1,0 +1,6 @@
+target-version = "py312"
+line-length = 100
+
+[lint]
+# 只做会真正导致运行错误的低成本检查，避免对存量代码做一次性格式化
+select = ["E9", "F"]

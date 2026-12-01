@@ -25,6 +25,8 @@ Thumbs.db
 # ---- 签名密钥（个人开发机自行保管，严禁入库）----
 jianji-release.jks
 keystore.properties
+keystore_base64.txt
+*.b64
 *.jks
 *.keystore
 
@@ -44,3 +46,4 @@ dev/
 
 __pycache__/
 *.pyc
+.pytest_cache/
