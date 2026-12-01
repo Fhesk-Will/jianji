@@ -142,7 +142,26 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: 判断后端是否需要部署
+        id: sync_changed
+        run: |
+          set -euo pipefail
+          current="$GITHUB_REF_NAME"
+          previous=$(git describe --tags --abbrev=0 "${current}^" 2>/dev/null || true)
+          if [ -z "$previous" ]; then
+            echo "首个版本，部署后端"
+            echo "deploy=true" >> "$GITHUB_OUTPUT"
+          elif git diff --quiet "$previous" "$current" -- sync/app sync/Dockerfile sync/requirements.txt; then
+            echo "sync/ 运行代码未变化（$previous..$current），跳过后端部署"
+            echo "deploy=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "sync/ 运行代码有变化（$previous..$current），部署后端"
+            echo "deploy=true" >> "$GITHUB_OUTPUT"
+          fi
       - name: 准备 SSH
+        if: steps.sync_changed.outputs.deploy == 'true'
         env:
           DEPLOY_KEY: ${{ secrets.DEPLOY_KEY }}
           KNOWN_HOSTS: ${{ secrets.SSH_KNOWN_HOSTS }}
@@ -154,6 +173,7 @@ jobs:
           printf '%s\n' "$KNOWN_HOSTS" | tr -d '\r' > ~/.ssh/known_hosts
           chmod 600 ~/.ssh/known_hosts
       - name: rsync 源码并触发部署
+        if: steps.sync_changed.outputs.deploy == 'true'
         env:
           SSH_HOST: ${{ secrets.DEPLOY_HOST }}
           SSH_USERNAME: ${{ secrets.DEPLOY_USER }}
