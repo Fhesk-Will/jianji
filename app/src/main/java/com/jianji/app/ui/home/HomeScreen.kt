@@ -53,6 +53,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -89,6 +90,16 @@ fun HomeScreen(
     val state by vm.ui.collectAsStateWithLifecycle()
     var showFilter by remember { mutableStateOf(false) }
     val listState = rememberLazyListState()
+
+    // 把明细列表的可视高度告知 ViewModel：用于自动展开到铺满一屏后再收缩上个月
+    val density = LocalDensity.current
+    LaunchedEffect(listState, density) {
+        snapshotFlow { listState.layoutInfo.viewportSize.height }
+            .distinctUntilChanged()
+            .collect { px ->
+                if (px > 0) vm.setViewportHeight(with(density) { px.toDp().value })
+            }
+    }
 
     // 新建保存后：确保目标年月已加载并展开，再把当天分组顶到列表上方
     LaunchedEffect(locateEpochDay) {

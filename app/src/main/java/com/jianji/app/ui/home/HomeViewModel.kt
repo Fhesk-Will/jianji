@@ -21,6 +21,7 @@ import kotlinx.coroutines.sync.withLock
 import java.time.LocalDate
 import java.time.YearMonth
 import java.util.TreeSet
+import kotlin.math.abs
 
 /** categoryIds: null = 不过滤；空列表 = 选了筛选但无选中项（结果为空） */
 data class HomeFilter(
@@ -91,8 +92,15 @@ class HomeViewModel(private val repo: LedgerRepository) : ViewModel() {
     private val fetchedMonths = TreeSet<YearMonth>(compareByDescending { it })
     private var loadedMonths: List<LoadedMonth> = emptyList()
 
-    private var expandedYears: Set<Int> = setOf(YearMonth.now().year)
-    private var expandedMonths: Set<YearMonth> = setOf(YearMonth.now())
+    /** 用户手动展开/折叠的覆盖项：优先于自动铺满一屏的展开规则 */
+    private val yearOverrides = mutableMapOf<Int, Boolean>()
+    private val monthOverrides = mutableMapOf<YearMonth, Boolean>()
+
+    /** 最近一次按一屏高度计算出的自动展开月份（仅对没有手动覆盖的月份生效） */
+    private var autoExpandedMonths: Set<YearMonth> = emptySet()
+
+    /** 明细列表可视区域高度（dp），用于判断自动展开是否已铺满一屏 */
+    private var viewportHeightDp = 0f
 
     private var startMonth: YearMonth = YearMonth.now()
     private var earliestMonth: YearMonth? = null
@@ -135,8 +143,6 @@ class HomeViewModel(private val repo: LedgerRepository) : ViewModel() {
                 fetchedMonths.clear()
                 loadedMonths = emptyList()
                 endReached = earliest == null || filter.categoryIds?.isEmpty() == true
-                expandedYears = expandedYears + start.year
-                expandedMonths = expandedMonths + YearMonth.now()
                 ready = true
                 loadLoopLocked()
                 rebuildState(loading = false, loadingMore = false)
@@ -289,13 +295,61 @@ class HomeViewModel(private val repo: LedgerRepository) : ViewModel() {
     // ---------- 展开 / 折叠 ----------
 
     fun toggleYear(year: Int) {
-        expandedYears = if (year in expandedYears) expandedYears - year else expandedYears + year
+        yearOverrides[year] = !isYearExpanded(year)
         rebuildState()
     }
 
     fun toggleMonth(month: YearMonth) {
-        expandedMonths = if (month in expandedMonths) expandedMonths - month else expandedMonths + month
+        monthOverrides[month] = !isMonthExpanded(month)
         rebuildState()
+    }
+
+    /** 明细列表可视高度变化（首帧测量、旋转、分屏等）后重算自动展开范围 */
+    fun setViewportHeight(heightDp: Float) {
+        if (heightDp <= 0f || abs(viewportHeightDp - heightDp) < 1f) return
+        viewportHeightDp = heightDp
+        rebuildState()
+    }
+
+    private fun isYearExpanded(year: Int): Boolean =
+        yearOverrides[year]
+            ?: (year == YearMonth.now().year || autoExpandedMonths.any { it.year == year })
+
+    private fun isMonthExpanded(month: YearMonth): Boolean =
+        monthOverrides[month] ?: (month in autoExpandedMonths)
+
+    /**
+     * 自动展开规则：从最新月份开始逐月展开，直到展开内容估算高度铺满一屏为止。
+     * 新月份没有记录或记录很少时，上个月的明细会继续保持展开；
+     * 若仍不足一屏，再继续展开更早的月份，以此类推。
+     */
+    private fun computeAutoExpandedMonths(): Set<YearMonth> {
+        val target = if (viewportHeightDp > 1f) viewportHeightDp else DEFAULT_VIEWPORT_DP
+        val result = linkedSetOf<YearMonth>()
+        var usedHeight = 0f
+        var lastYear: Int? = null
+        for (loaded in loadedMonths) { // loadedMonths 已按月份降序排列
+            if (usedHeight >= target) break
+            if (loaded.month.year != lastYear) {
+                usedHeight += YEAR_HEADER_DP
+                lastYear = loaded.month.year
+            }
+            result += loaded.month
+            usedHeight += estimateMonthHeight(loaded)
+        }
+        return result
+    }
+
+    /** 估算展开一个月后占用的列表高度（dp）：月份表头 + 日头与明细行的近似值 */
+    private fun estimateMonthHeight(month: LoadedMonth): Float {
+        var height = MONTH_HEADER_DP
+        month.records.groupBy { it.dateEpochDay }.forEach { (_, records) ->
+            height += DAY_HEADER_DP + ITEM_SPACING_DP
+            records.forEach { record ->
+                height += ROW_HEIGHT_DP + if (record.note.isNotBlank()) ROW_NOTE_HEIGHT_DP else 0f
+            }
+        }
+        return height
     }
 
     /** 新建记录保存后：确保目标年月已加载并展开，供页面定位到对应日分组 */
@@ -317,8 +371,8 @@ class HomeViewModel(private val repo: LedgerRepository) : ViewModel() {
             while (target !in fetchedMonths && !endReached && guard++ < MAX_CHUNKS_PER_LOAD) {
                 loadNextChunkLocked()
             }
-            expandedYears = expandedYears + target.year
-            expandedMonths = expandedMonths + target
+            yearOverrides[target.year] = true
+            monthOverrides[target] = true
             rebuildState(loading = false, loadingMore = false)
         }
     }
@@ -326,14 +380,15 @@ class HomeViewModel(private val repo: LedgerRepository) : ViewModel() {
     // ---------- 状态拼装 ----------
 
     private fun rebuildState(loading: Boolean? = null, loadingMore: Boolean? = null) {
+        autoExpandedMonths = computeAutoExpandedMonths()
         val catById = categories.associateBy { it.id }
         val items = ArrayList<HomeListItem>()
         for ((year, months) in loadedMonths.groupBy { it.month.year }) {
-            val yearExpanded = year in expandedYears
+            val yearExpanded = isYearExpanded(year)
             items += HomeListItem.YearHeader(year, yearExpanded)
             if (!yearExpanded) continue
             for (loaded in months) {
-                val monthExpanded = loaded.month in expandedMonths
+                val monthExpanded = isMonthExpanded(loaded.month)
                 items += HomeListItem.MonthHeader(
                     month = loaded.month,
                     expenseMinor = loaded.records
@@ -393,5 +448,16 @@ class HomeViewModel(private val repo: LedgerRepository) : ViewModel() {
         const val MAX_CHUNKS_PER_LOAD = 60
 
         const val KEYWORD_DEBOUNCE_MS = 300L
+
+        /** 尚未测量到列表可视高度时使用的保守屏高（dp） */
+        const val DEFAULT_VIEWPORT_DP = 600f
+
+        /** 自动展开估算用的近似高度（dp）：明细行 / 备注行 / 日头 / 月年表头 / 卡片间距 */
+        const val ROW_HEIGHT_DP = 54f
+        const val ROW_NOTE_HEIGHT_DP = 16f
+        const val DAY_HEADER_DP = 28f
+        const val MONTH_HEADER_DP = 27f
+        const val YEAR_HEADER_DP = 40f
+        const val ITEM_SPACING_DP = 6f
     }
 }
