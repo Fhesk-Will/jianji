@@ -153,7 +153,7 @@ jobs:
           chmod 600 ~/.ssh/deploy_key
           printf '%s\n' "$KNOWN_HOSTS" | tr -d '\r' > ~/.ssh/known_hosts
           chmod 600 ~/.ssh/known_hosts
-      - name: rsync 源码并重启容器
+      - name: rsync 源码并触发部署
         env:
           SSH_HOST: ${{ secrets.DEPLOY_HOST }}
           SSH_USERNAME: ${{ secrets.DEPLOY_USER }}
@@ -171,20 +171,5 @@ jobs:
             --exclude 'tests/' \
             --exclude 'docker-compose.override.yml' \
             sync/ "$SSH_USERNAME@$SSH_HOST:/"
-          ssh "${ssh_opts[@]}" "$SSH_USERNAME@$SSH_HOST" 'bash -s' "$image_tag" <<'REMOTE'
-          set -euo pipefail
-          export IMAGE_TAG="${1:-local}"
-          cd /srv/jianji-sync
-          test -f .env
-          docker compose up -d --build --remove-orphans app
-          for i in $(seq 1 6); do
-            if docker compose exec -T app python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/healthz', timeout=3)"; then
-              echo "healthz OK"
-              exit 0
-            fi
-            echo "等待服务就绪（$i/6）..."
-            sleep 3
-          done
-          echo "服务健康检查失败" >&2
-          exit 1
-          REMOTE
+          # DEPLOY_KEY 只放行 rsync 与 deploy <sha>，不能开 shell；构建与健康检查由服务器脚本完成
+          ssh "${ssh_opts[@]}" "$SSH_USERNAME@$SSH_HOST" deploy "$image_tag"
