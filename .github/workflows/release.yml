@@ -164,6 +164,7 @@ jobs:
           ssh_opts=(-p "$SSH_PORT" -i "$HOME/.ssh/deploy_key" -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes)
           rsync -az --delete -e "ssh ${ssh_opts[*]}" \
             --exclude '.env' \
+            --exclude 'docker-compose.yml' \
             --exclude '.venv/' \
             --exclude '__pycache__/' \
             --exclude '*.pyc' \
